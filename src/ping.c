@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
         for (size_t index = 0; index < sizeof request.payload; ++index)
             request.payload[index] = (uint8_t) index;
 
-        request.checksum = internet_checksum(&request, sizeof request);
+        request.checksum = htons(internet_checksum(&request, sizeof request));
 
         if (sendto(fd, &request, sizeof request, 0,
                    (const struct sockaddr*) &destination, sizeof destination) < 0) {

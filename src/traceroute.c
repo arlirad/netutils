@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
         request.type       = ICMP_ECHO_REQUEST;
         request.identifier = identifier;
         request.sequence   = (uint16_t) ttl;
-        request.checksum   = internet_checksum(&request, sizeof request);
+        request.checksum   = htons(internet_checksum(&request, sizeof request));
 
         struct timespec sent;
 
