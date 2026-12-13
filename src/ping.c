@@ -9,6 +9,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -141,45 +142,55 @@ int main(int argc, char** argv) {
             break;
         }
 
-        struct pollfd wait = {.fd = fd, .events = POLLIN, .revents = 0};
+        // The raw socket sees every ICMP message, including our own request
+        // on loopback, so drain until the matching reply or the timeout.
+        bool answered = false;
 
-        const int ready = poll(&wait, 1, 1000);
+        for (int attempt = 0; attempt < 8 && !answered; ++attempt) {
+            struct pollfd wait = {.fd = fd, .events = POLLIN, .revents = 0};
 
-        if (ready <= 0) {
+            if (poll(&wait, 1, 1000) <= 0)
+                break;
+
+            uint8_t reply[1500];
+
+            const ssize_t length = recvfrom(fd, reply, sizeof reply, 0, NULL, NULL);
+
+            if (length < 20)
+                continue;
+
+            const size_t header_length = (size_t) (reply[0] & 0x0f) * 4;
+            const size_t ttl           = reply[8];
+
+            if ((size_t) length < header_length + 8)
+                continue;
+
+            const struct icmp_echo* answer =
+                (const struct icmp_echo*) (reply + header_length);
+
+            if (answer->type != ICMP_ECHO_REPLY || answer->identifier != identifier ||
+                answer->sequence != (uint16_t) sequence)
+                continue;
+
+            struct timespec now;
+
+            clock_gettime(CLOCK_MONOTONIC, &now);
+
+            char source[INET_ADDRSTRLEN] = {0};
+
+            inet_ntop(AF_INET, reply + 12, source, sizeof source);
+
+            printf("%zu bytes from %s: icmp_seq=%d ttl=%zu time=%.2f ms\n",
+                   (size_t) length - header_length, source, sequence, ttl,
+                   milliseconds_between(&answer->sent, &now));
+
+            answered = true;
+        }
+
+        if (!answered) {
             printf("Request timeout for icmp_seq %d\n", sequence);
             continue;
         }
-
-        uint8_t reply[1500];
-
-        const ssize_t length = recvfrom(fd, reply, sizeof reply, 0, NULL, NULL);
-
-        if (length < 20)
-            continue;
-
-        const size_t header_length = (size_t) (reply[0] & 0x0f) * 4;
-        const size_t ttl           = reply[8];
-
-        if ((size_t) length < header_length + 8)
-            continue;
-
-        const struct icmp_echo* answer = (const struct icmp_echo*) (reply + header_length);
-
-        if (answer->type != ICMP_ECHO_REPLY || answer->identifier != identifier ||
-            answer->sequence != (uint16_t) sequence)
-            continue;
-
-        struct timespec now;
-
-        clock_gettime(CLOCK_MONOTONIC, &now);
-
-        char source[INET_ADDRSTRLEN] = {0};
-
-        inet_ntop(AF_INET, reply + 12, source, sizeof source);
-
-        printf("%zu bytes from %s: icmp_seq=%d ttl=%zu time=%.2f ms\n",
-               (size_t) length - header_length, source, sequence, ttl,
-               milliseconds_between(&answer->sent, &now));
 
         ++received;
     }
